@@ -6,58 +6,53 @@ services:
     image: postgres:15-alpine
     container_name: mailcourier-postgres-dev
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-mailcourier_dev}
-      POSTGRES_USER: ${POSTGRES_USER:-mailcourier}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailcourier123}
+      POSTGRES_DB: mailcourier_dev
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
     volumes:
       - postgres_dev_data:/var/lib/postgresql/data
-      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mailcourier}"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - mailcourier-dev-network
 
-  # Redis for caching and session storage
+  # Redis for Celery
   redis:
     image: redis:7-alpine
     container_name: mailcourier-redis-dev
-    command: redis-server --appendonly yes
-    volumes:
-      - redis_dev_data:/data
     ports:
       - "6379:6379"
+    volumes:
+      - redis_dev_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - mailcourier-dev-network
 
-  # Backend API (Development mode with hot reload)
+  # Backend API (Development)
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile
     container_name: mailcourier-backend-dev
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-mailcourier}:${POSTGRES_PASSWORD:-mailcourier123}@postgres:5432/${POSTGRES_DB:-mailcourier_dev}
-      - REDIS_URL=redis://redis:6379
-      - SECRET_KEY=${SECRET_KEY:-dev-secret-key}
+      - POSTGRES_SERVER=postgres
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres123
+      - POSTGRES_DB=mailcourier_dev
+      - POSTGRES_PORT=5432
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=dev-secret-key-not-for-production
+      - ALGORITHM=HS256
+      - ACCESS_TOKEN_EXPIRE_MINUTES=30
       - DEBUG=true
-      - LOG_LEVEL=DEBUG
-      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
-      - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_USERNAME=${SMTP_USERNAME:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
-      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - ENVIRONMENT=development
     ports:
-      - "8000:8000"
+      - "8001:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,40 +61,75 @@ services:
     volumes:
       - ./backend:/app
       - /app/__pycache__
-      - ./backend/uploads:/app/uploads
-      - ./backend/templates:/app/templates
-    networks:
-      - mailcourier-dev-network
-    restart: unless-stopped
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+    develop:
+      watch:
+        - action: sync
+          path: ./backend
+          target: /app
+          ignore:
+            - __pycache__/
+            - .pytest_cache/
+            - "*.pyc"
 
-  # Frontend (Development mode with hot reload)
+  # Celery Worker (Development)
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mailcourier-celery-worker-dev
+    environment:
+      - POSTGRES_SERVER=postgres
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres123
+      - POSTGRES_DB=mailcourier_dev
+      - POSTGRES_PORT=5432
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=dev-secret-key-not-for-production
+      - DEBUG=true
+      - ENVIRONMENT=development
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: celery -A app.core.celery worker --loglevel=debug
+
+  # Frontend (Development)
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.dev
     container_name: mailcourier-frontend-dev
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+      - NEXT_PUBLIC_API_URL=http://localhost:8001
       - NODE_ENV=development
-      - WATCHPACK_POLLING=true
     ports:
-      - "3000:3000"
+      - "3001:3000"
+    depends_on:
+      - backend
     volumes:
       - ./frontend:/app
       - /app/node_modules
       - /app/.next
-    networks:
-      - mailcourier-dev-network
-    restart: unless-stopped
-    command: npm run dev
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend
+          target: /app
+          ignore:
+            - node_modules/
+            - .next/
+            - "*.log"
 
 volumes:
   postgres_dev_data:
-    driver: local
   redis_dev_data:
-    driver: local
 
 networks:
-  mailcourier-dev-network:
-    driver: bridge
+  default:
+    name: mailcourier-dev-network

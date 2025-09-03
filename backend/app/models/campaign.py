@@ -1,116 +1,62 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Index, Table
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, ForeignKey
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
-from sqlalchemy.dialects.postgresql import UUID
-import uuid
-
 from app.core.database import Base
 
-
-# Association table for many-to-many relationship between campaigns and lists
-campaign_lists = Table(
-    'campaign_lists',
-    Base.metadata,
-    Column('campaign_id', Integer, ForeignKey('campaigns.id', ondelete='CASCADE'), primary_key=True),
-    Column('list_id', Integer, ForeignKey('lists.id', ondelete='CASCADE'), primary_key=True)
-)
-
-
 class Campaign(Base):
-    """Email campaign model"""
-    
     __tablename__ = "campaigns"
-    
+
     id = Column(Integer, primary_key=True, index=True)
-    uuid = Column(UUID(as_uuid=True), default=uuid.uuid4, unique=True, index=True, nullable=False)
-    name = Column(String(255), nullable=False, index=True)
-    
-    # Campaign content
-    subject = Column(String(500), nullable=False)
-    from_email = Column(String(255), nullable=False)
-    from_name = Column(String(255), nullable=True)
-    reply_to = Column(String(255), nullable=True)
-    
-    # Campaign body
+    uuid = Column(String, unique=True, index=True)
+    name = Column(String, nullable=False)
+    subject = Column(String, nullable=False)
+    from_email = Column(String, nullable=False)
     body = Column(Text, nullable=False)
-    alt_body = Column(Text, nullable=True)  # Plain text version
+    content_type = Column(String, default="richtext")
+    status = Column(String, default="draft")
+    type = Column(String, default="regular")
+    tags = Column(JSON, default=[])
+    template_id = Column(Integer, ForeignKey("templates.id"), nullable=True)
+    messenger = Column(String, default="email")
     
-    # Campaign settings
-    type = Column(String(20), default="regular", nullable=False)  # regular, optin
-    content_type = Column(String(20), default="richtext", nullable=False)  # richtext, html, markdown, plain
-    status = Column(String(20), default="draft", nullable=False)  # draft, scheduled, running, paused, finished, cancelled
-    
-    # Template
-    template_id = Column(Integer, ForeignKey("templates.id", ondelete="SET NULL"), nullable=True)
-    
-    # Scheduling
-    send_at = Column(DateTime(timezone=True), nullable=True)
-    
-    # Statistics
-    to_send = Column(Integer, default=0, nullable=False)
-    sent = Column(Integer, default=0, nullable=False)
-    max_subscriber_id = Column(Integer, default=0, nullable=False)
-    last_subscriber_id = Column(Integer, default=0, nullable=False)
-    
-    # Creator
-    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Campaign statistics
+    to_send = Column(Integer, default=0)
+    sent = Column(Integer, default=0)
+    max_subscriber_id = Column(Integer, default=0)
+    last_subscriber_id = Column(Integer, default=0)
     
     # Timestamps
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     started_at = Column(DateTime(timezone=True), nullable=True)
-    finished_at = Column(DateTime(timezone=True), nullable=True)
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+    send_at = Column(DateTime(timezone=True), nullable=True)  # For scheduled campaigns
     
     # Relationships
     template = relationship("Template", back_populates="campaigns")
-    created_by_user = relationship("User", back_populates="campaigns")
-    lists = relationship("List", secondary=campaign_lists, back_populates="campaigns")
-    views = relationship("CampaignView", back_populates="campaign")
+    campaign_lists = relationship("CampaignList", back_populates="campaign")
+    lists = relationship("MailingList", secondary="campaign_lists", back_populates="campaigns")
+    email_logs = relationship("EmailLog", back_populates="campaign")
+
+
+class EmailLog(Base):
+    __tablename__ = "email_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(Integer, ForeignKey("campaigns.id"), nullable=False)
+    subscriber_id = Column(Integer, ForeignKey("subscribers.id"), nullable=False)
+    email = Column(String, nullable=False)
+    status = Column(String, nullable=False)  # sent, failed, bounced, opened, clicked
+    error_message = Column(Text, nullable=True)
+    task_id = Column(String, nullable=True)  # Celery task ID
     
-    # Indexes
-    __table_args__ = (
-        Index('idx_campaign_status', 'status'),
-        Index('idx_campaign_created_at', 'created_at'),
-        Index('idx_campaign_send_at', 'send_at'),
-        Index('idx_campaign_name', 'name'),
-    )
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+    opened_at = Column(DateTime(timezone=True), nullable=True)
+    clicked_at = Column(DateTime(timezone=True), nullable=True)
+    bounced_at = Column(DateTime(timezone=True), nullable=True)
     
-    def __repr__(self):
-        return f"<Campaign(id={self.id}, name='{self.name}', status='{self.status}')>"
-    
-    @property
-    def open_rate(self):
-        """Calculate open rate percentage"""
-        if self.sent == 0:
-            return 0.0
-        unique_views = len(set(view.subscriber_id for view in self.views))
-        return (unique_views / self.sent) * 100
-    
-    @property
-    def total_views(self):
-        """Get total number of views"""
-        return len(self.views)
-    
-    @property
-    def unique_views(self):
-        """Get number of unique subscribers who viewed"""
-        return len(set(view.subscriber_id for view in self.views))
-    
-    def start(self):
-        """Start the campaign"""
-        self.status = "running"
-        self.started_at = func.now()
-    
-    def finish(self):
-        """Finish the campaign"""
-        self.status = "finished"
-        self.finished_at = func.now()
-    
-    def pause(self):
-        """Pause the campaign"""
-        self.status = "paused"
-    
-    def cancel(self):
-        """Cancel the campaign"""
-        self.status = "cancelled"
-        self.finished_at = func.now()
+    # Relationships
+    campaign = relationship("Campaign", back_populates="email_logs")
+    subscriber = relationship("Subscriber", back_populates="email_logs")

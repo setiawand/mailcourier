@@ -1,77 +1,69 @@
+from typing import Any, Dict, List, Optional, Union
+from pydantic import AnyHttpUrl, EmailStr, validator
 from pydantic_settings import BaseSettings
-from typing import List, Optional
-import os
-
 
 class Settings(BaseSettings):
-    """Application settings"""
-    
-    # Application
-    APP_NAME: str = "MailCourier"
+    PROJECT_NAME: str = "MailCourier"
     VERSION: str = "1.0.0"
-    ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    API_V1_STR: str = "/api/v1"
+    
+    # Database
+    POSTGRES_SERVER: str = "localhost"
+    POSTGRES_USER: str = "listmonk"
+    POSTGRES_PASSWORD: str = "listmonk"
+    POSTGRES_DB: str = "listmonk"
+    POSTGRES_PORT: str = "5432"
+    
+    @property
+    def SQLALCHEMY_DATABASE_URI(self) -> str:
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+    
+    # Redis
+    REDIS_URL: str = "redis://localhost:6379/0"
+    
+    # Celery
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
+    CELERY_TASK_SERIALIZER: str = "json"
+    CELERY_RESULT_SERIALIZER: str = "json"
+    CELERY_ACCEPT_CONTENT: List[str] = ["json"]
+    CELERY_TIMEZONE: str = "UTC"
+    CELERY_ENABLE_UTC: bool = True
     
     # Security
     SECRET_KEY: str = "your-secret-key-change-this-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    
-    # Database
-    DATABASE_URL: str = "postgresql+asyncpg://listmonk:listmonk@localhost:5432/listmonk"
-    DATABASE_ECHO: bool = False
-    
-    # Redis
-    REDIS_URL: str = "redis://localhost:6379/0"
     
     # CORS
-    ALLOWED_HOSTS: List[str] = ["*"]
+    BACKEND_CORS_ORIGINS: List[AnyHttpUrl] = [
+        "http://localhost:3000",  # Next.js frontend
+        "http://localhost:8000",  # FastAPI backend
+    ]
+    
+    @validator("BACKEND_CORS_ORIGINS", pre=True)
+    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> Union[List[str], str]:
+        if isinstance(v, str) and not v.startswith("["):
+            return [i.strip() for i in v.split(",")]
+        elif isinstance(v, (list, str)):
+            return v
+        raise ValueError(v)
     
     # Email settings
-    SMTP_HOST: str = "localhost"
-    SMTP_PORT: int = 587
-    SMTP_USERNAME: Optional[str] = None
+    SMTP_TLS: bool = True
+    SMTP_PORT: Optional[int] = None
+    SMTP_HOST: Optional[str] = None
+    SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
-    SMTP_USE_TLS: bool = True
-    SMTP_USE_SSL: bool = False
+    EMAILS_FROM_EMAIL: Optional[EmailStr] = None
+    EMAILS_FROM_NAME: Optional[str] = None
     
-    # Default sender
-    DEFAULT_FROM_EMAIL: str = "noreply@listmonk.local"
-    DEFAULT_FROM_NAME: str = "MailCourier"
-    
-    # File uploads
-    UPLOAD_DIR: str = "uploads"
-    MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10MB
-    ALLOWED_FILE_TYPES: List[str] = ["image/jpeg", "image/png", "image/gif", "image/webp"]
-    
-    # Pagination
-    DEFAULT_PAGE_SIZE: int = 20
-    MAX_PAGE_SIZE: int = 100
-    
-    # Rate limiting
-    RATE_LIMIT_PER_MINUTE: int = 60
-    
-    # Celery
-    CELERY_BROKER_URL: str = "redis://localhost:6379/1"
-    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
-    
-    # Campaign settings
-    MAX_SUBSCRIBERS_PER_CAMPAIGN: int = 10000
-    EMAIL_BATCH_SIZE: int = 100
-    EMAIL_SEND_DELAY: float = 0.1  # seconds between batches
-    
-    # Template settings
-    TEMPLATE_DIR: str = "templates"
+    # Superuser
+    FIRST_SUPERUSER: EmailStr = "admin@mailcourier.com"
+    FIRST_SUPERUSER_PASSWORD: str = "changethis"
     
     class Config:
         env_file = ".env"
         case_sensitive = True
 
-
-# Create settings instance
 settings = Settings()
-
-# Ensure upload directory exists
-os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-os.makedirs(settings.TEMPLATE_DIR, exist_ok=True)
